@@ -103,3 +103,29 @@ def test_stale_provider_candle_after_grace():
 def test_recent_gap_has_specific_reason():
     r=analyze(candles().drop(index=1435),NOW)
     assert r["reason"]=="RECENT_M5_GAP"
+
+def test_backtest_trend_modes():
+    from analysis_2027.engine import direction_for
+    assert direction_for([0,1,1],"strict")==0
+    assert direction_for([0,1,1],"neutral_h1")==1
+    assert direction_for([-1,1,1],"neutral_h1")==0
+    assert direction_for([-1,0,1],"m5_only")==1
+
+def test_backtest_conservative_exit():
+    from analysis_2027.backtest import exit_bar, metrics
+    pos={"side":"BUY","sl":99.,"tp2":102.}
+    px,reason=exit_bar(pos,{"open":100.,"high":103.,"low":98.},.2,.05)
+    assert reason=="BOTH_SL_FIRST" and px==pytest.approx(98.95)
+    assert exit_bar(pos,{"open":97.,"high":100.,"low":96.},.2,.05)[1]=="SL_GAP"
+    assert metrics([])["win_rate_pct"] is None
+
+def test_backtest_smoke_no_future_bar():
+    from analysis_2027.backtest import run_backtest
+    raw=candles()
+    raw=pd.concat([raw,raw.iloc[-1:].assign(datetime=NOW.floor("5min"),close=9999)])
+    r=run_backtest(raw,NOW)
+    assert r["state"]=="COMPLETE" and r["bars"]==1440
+    assert r["evaluation_bars"]==240
+    assert set(r["modes"])=={"strict","neutral_h1","m5_only"}
+    assert all(x["all"]["trades"]==0 for x in r["modes"].values())
+    assert r["telegram_sent"] is False

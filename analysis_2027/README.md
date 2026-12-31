@@ -1,4 +1,4 @@
-# GOLD M5 BOT — 2027.4-preview
+# GOLD M5 BOT — 2027.5-preview
 
 This branch preserves the 2026 code but uses a separate runtime entrypoint:
 `gunicorn --workers 1 --threads 4 analysis_2027.app:app`.
@@ -26,3 +26,7 @@ Render service must be switched explicitly to analysis-2027 and the start comman
 - /health reports effective MA and MACD configuration and Telegram gates, /signal reports latest result with closed-bar H1/M15/M5 indicator values when frames are ready; no route places an order or sends a signal on demand.
 - Use one worker and one replica. A sleeping/free service cannot guarantee continuous alert delivery.
 - No OpenAI API, no news filter, no live order placement in this preview. No actual Telegram send/deployment verified.
+
+
+## Historical replay 2027.5
+GET /backtest returns cached JSON; bounded worker uses the existing scanner's history, then repeats every six hours while market data is available. No extra historical fetch. Latest up to 2400 closed M5 bars, first 1200 warm-up. Causal H1/M15/M5 indicators and shared live decision. Tests strict MTF (unchanged live), M15/M5 aligned with H1 neutral or aligned, and M5 only (research only). Next contiguous bar open, fixed TP2/SL, conservative stop-first and gap policy, 48-bar max holding. Assumes midpoint candles, spread 0.30 USD/oz, slippage 0.05 per side and commission 0.07 round trip per oz; not broker verified. Reports chronological 70/30 subsets grouped by entry, R, win rate, expectancy, profit factor, drawdown and exit reasons. No actual historical bid/ask or tick fills. Small sample, no optimization or automatic strategy promotion, no Telegram. If market is closed at startup, no replay until scanner receives history. Build tests include replay smoke tests.

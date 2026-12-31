@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.4-preview"
+VERSION = "2027.5-preview"
 
 @dataclass(frozen=True)
 class Config:
@@ -166,15 +166,29 @@ def analyze(raw, now, cfg=Config(), quote=None):
     except CandleDataError as exc:
         return {"version":VERSION,"symbol":"GOLD","timeframe":"M5","state":"WAIT","reason":exc.code,
                 "data_diagnostics":exc.details,"live_orders_allowed":False}
-    slot=f.datetime.iloc[-1]+pd.Timedelta(minutes=5)
+    frames=[indicators(df,cfg) for df in (higher(f,60,now),higher(f,15,now),f)]
+    return evaluate_frames(frames,now,cfg,quote)
+
+def direction_for(directions,mode="strict"):
+    h,m,s=directions
+    if mode=="strict":
+        return s if s and h==m==s else 0
+    if mode=="neutral_h1":
+        return s if s and m==s and h in (0,s) else 0
+    if mode=="m5_only":
+        return s
+    raise ValueError("Unknown trend filter")
+
+def evaluate_frames(frames,now,cfg,quote=None,mode="strict"):
+    """Shared live/replay decision; frames contain only closed bars."""
+    slot=frames[-1].datetime.iloc[-1]+pd.Timedelta(minutes=5)
     result={"version":VERSION,"symbol":"GOLD","timeframe":"M5","closed_at":slot.isoformat(),"state":"WAIT","live_orders_allowed":False}
     def wait(reason,**kw):
         return {**result,"reason":reason,**kw}
-    frames=[higher(f,60,now),higher(f,15,now),f]
     for df,m in zip(frames,[60,15,5]):
         if len(df)<100 or pd.Timestamp(now)-(df.datetime.iloc[-1]+pd.Timedelta(minutes=m))>=pd.Timedelta(minutes=m):
             return wait("HIGHER_TIMEFRAME_NOT_READY")
-    h1,m15,m5=[indicators(df,cfg) for df in frames]
+    h1,m15,m5=frames
     directions=[bias(x) for x in (h1,m15,m5)]
     result["indicators"]={name:snapshot(df,minutes) for name,df,minutes in (("H1",h1,60),("M15",m15,15),("M5",m5,5))}
     result["bias"]=directions
@@ -183,9 +197,9 @@ def analyze(raw, now, cfg=Config(), quote=None):
     result["entry_window_open"]=0<=age<=90
     if not result["entry_window_open"]:
         return wait("AWAITING_NEXT_M5_CLOSE")
-    if not directions[0] or len(set(directions))!=1:
+    d=direction_for(directions,mode)
+    if not d:
         return wait("MTF_NOT_ALIGNED",bias=directions)
-    d=directions[0]
     a,b,c=m5.iloc[-1],m5.iloc[-2],m5.iloc[-3]
     atr=float(a.atr)
     if not np.isfinite(atr) or atr<=0:

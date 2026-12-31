@@ -9,12 +9,16 @@ import pandas as pd
 import requests
 from flask import Flask, jsonify
 from analysis_2027.engine import Config, VERSION, analyze, indicator_profile
+from analysis_2027.backtest import run_backtest
 from mt5_data import LSEMarketData
 
 app=Flask(__name__)
 lock=threading.Lock()
 started=False
 status={"state":"NOT_STARTED","version":VERSION}
+backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
+backtest_running=False
+backtest_next=0.0
 DB=os.getenv("ANALYSIS_2027_DB","/tmp/gold-analysis-2027.sqlite3")
 
 def enabled(name):
@@ -77,6 +81,27 @@ def send(signal):
         # Do not print request URL/token; do not retry ambiguous deliveries.
         return "FAILED_OR_UNCERTAIN"
 
+def maybe_backtest(raw,now,cfg):
+    global backtest_running,backtest_next,backtest_status
+    with lock:
+        if backtest_running or time.monotonic()<backtest_next:
+            return
+        backtest_running=True
+        backtest_status={"state":"RUNNING","version":VERSION}
+    def work():
+        global backtest_running,backtest_next,backtest_status
+        try:
+            result=run_backtest(raw,now,cfg)
+            delay=21600
+        except Exception as exc:
+            result={"state":"ERROR","version":VERSION,"error_type":type(exc).__name__}
+            delay=600
+        with lock:
+            backtest_status=result
+            backtest_running=False
+            backtest_next=time.monotonic()+delay
+    threading.Thread(target=work,daemon=True,name="analysis-2027-backtest").start()
+
 def run():
     provider=None
     next_attempt=0.0
@@ -107,6 +132,7 @@ def run():
                     quote={"bid":tick.get("bid"),"ask":tick.get("ask"),"timestamp":ts}
                 stage="CONFIGURATION"
                 cfg=settings()
+                maybe_backtest(raw.copy(),datetime.now(timezone.utc),cfg)
                 stage="ANALYSIS"
                 decision=analyze(raw,datetime.now(timezone.utc),cfg,quote)
                 decision["provider"]="LSE"
@@ -141,3 +167,9 @@ def signal():
     with lock:
         snapshot=dict(status)
     return jsonify(**snapshot,live_orders_allowed=False) if "live_orders_allowed" not in snapshot else jsonify(snapshot)
+
+
+@app.get("/backtest")
+def backtest():
+    with lock:
+        return jsonify(backtest_status)
