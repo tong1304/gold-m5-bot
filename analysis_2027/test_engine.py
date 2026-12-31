@@ -79,3 +79,27 @@ def test_wait_exposes_closed_bar_values():
     assert set(r["indicators"])=={"H1","M15","M5"}
     assert r["indicators"]["M5"]["closed_at"]==NOW.floor("5min").isoformat()
     assert r["indicators"]["M5"]["ma1"]==r["indicators"]["M5"]["close"]
+
+def test_normal_between_bar_wait():
+    now=NOW.floor("5min")+pd.Timedelta(minutes=4,seconds=18)
+    f=candles()
+    assert len(closed_m5(f,now))==len(f)
+    r=analyze(f,now)
+    assert r["state"]=="WAIT"
+    assert r["reason"]=="AWAITING_NEXT_M5_CLOSE"
+    assert r["entry_window_open"] is False
+    assert r["indicators"]["M5"]["close"]==f.close.iloc[-1]
+
+def test_delayed_provider_candle_wait():
+    r=analyze(candles().iloc[:-1],NOW)
+    assert r["reason"]=="AWAITING_LATEST_CLOSED_CANDLE"
+    assert r["state"]=="WAIT"
+
+def test_stale_provider_candle_after_grace():
+    r=analyze(candles().iloc[:-1],NOW.floor("5min")+pd.Timedelta(minutes=3))
+    assert r["reason"]=="STALE_M5_DATA"
+    assert r["live_orders_allowed"] is False
+
+def test_recent_gap_has_specific_reason():
+    r=analyze(candles().drop(index=1435),NOW)
+    assert r["reason"]=="RECENT_M5_GAP"

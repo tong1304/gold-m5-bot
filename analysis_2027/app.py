@@ -81,18 +81,23 @@ def run():
     provider=None
     next_attempt=0.0
     while True:
+        stage="SESSION_CHECK"
         try:
             now=datetime.now(timezone.utc)
             if not market_open(now):
                 publish({"state":"MARKET_CLOSED","version":VERSION})
             elif time.monotonic()>=next_attempt:
                 next_attempt=time.monotonic()+max(15,int(os.getenv("ANALYSIS_2027_POLL_SECONDS","30")))
+                stage="LSE_INITIALIZATION"
                 if provider is None:
                     provider=LSEMarketData()
                 symbol=provider.market_symbol("GOLD")
                 # REST-only OHLC: never use synthetic WebSocket forming candles.
-                raw=provider._normalize_candles(provider._request("/candles",
-                    {"symbol":symbol,"timeframe":"5m","limit":2400,"order":"desc"}))
+                stage="LSE_REST_FETCH"
+                payload=provider._request("/candles",{"symbol":symbol,"timeframe":"5m","limit":2400,"order":"desc"})
+                stage="LSE_CANDLE_NORMALIZATION"
+                raw=provider._normalize_candles(payload)
+                stage="LIVE_QUOTE"
                 tick=provider._live.latest(symbol)
                 quote=None
                 if tick and tick.get("timestamp") is not None:
@@ -100,12 +105,18 @@ def run():
                     if isinstance(ts,(int,float)):
                         ts=pd.to_datetime(ts,unit="ms" if abs(ts)>1e11 else "s",utc=True)
                     quote={"bid":tick.get("bid"),"ask":tick.get("ask"),"timestamp":ts}
-                decision=analyze(raw,datetime.now(timezone.utc),settings(),quote)
+                stage="CONFIGURATION"
+                cfg=settings()
+                stage="ANALYSIS"
+                decision=analyze(raw,datetime.now(timezone.utc),cfg,quote)
+                decision["provider"]="LSE"
+                decision["raw_candle_count"]=len(raw)
                 if decision["state"]=="PAPER_SIGNAL":
+                    stage="TELEGRAM"
                     decision["telegram"]=send(decision)
                 publish(decision)
         except Exception as exc:
-            publish({"state":"WAIT","reason":"DATA_OR_CONFIGURATION_ERROR","error_type":type(exc).__name__,"version":VERSION})
+            publish({"state":"WAIT","reason":"DATA_OR_CONFIGURATION_ERROR","stage":stage,"error_type":type(exc).__name__,"version":VERSION})
             next_attempt=time.monotonic()+60
         time.sleep(5)
 

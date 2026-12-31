@@ -1,4 +1,4 @@
-# GOLD M5 BOT — 2027.3-preview
+# GOLD M5 BOT — 2027.4-preview
 
 This branch preserves the 2026 code but uses a separate runtime entrypoint:
 `gunicorn --workers 1 --threads 4 analysis_2027.app:app`.
@@ -10,7 +10,7 @@ GOLD only. H1/M15/M5 closed-bar alignment, confirmed 2-left/2-right swing pivots
 User-confirmed MT5 MA settings: yellow SMA 14, purple SMA 30, both Close, shift 0, all timeframes. User screenshots also confirm OsMA EMA 4/9, SMA 4, Close; MACD slow EMA 12/26, SMA 9, Close; green SMA 1 Close shift 0 (diagnostic only); RSI 14 Close display levels 30/70; AC standard. MACD fast 6/13/5 visible on earlier chart; its applied price and signal smoothing remain to be confirmed from settings (currently Close/SMA). ZigZag reference depth 12/deviation 5/backstep 3 is recorded, not used as a trading signal; confirmed 2-left/2-right pivots remain in use. No claim of numerical parity across LSE and MT5. H1/M15 built from complete M5 groups. Assumes LSE timestamps refer to bar OPEN times; verify against provider data before activation.
 
 ## Runtime
-Uses existing LSE REST adapter for OHLC and WebSocket for actual bid/ask (no synthetic tick candles). Checks every 30 seconds by default, only considers freshly closed M5 bars (max 90 seconds), rejects stale quotes (max 15 seconds), missing quote, large spread, recent gaps and invalid data. No guessed price when data missing. Provider quote can differ from broker execution price. Session gate uses New York time and is not a holiday calendar; live-data checks also apply. LSE rate limits and Render uptime must be verified.
+Uses existing LSE REST adapter for OHLC and WebSocket for actual bid/ask (no synthetic tick candles). Checks every 30 seconds by default, computes diagnostics for the latest expected closed M5 bar throughout the five-minute interval, allows entries only in its first 90 seconds, returns AWAITING_NEXT_M5_CLOSE outside the entry window, distinguishes delayed/missing candles from normal waiting, rejects stale quotes (max 15 seconds), missing quote, large spread, recent gaps and invalid data. No guessed price when data missing. Public errors contain a safe stage/code rather than raw exception text or credentials. Provider quote can differ from broker execution price. Session gate uses New York time and is not a holiday calendar; live-data checks also apply. LSE rate limits and Render uptime must be verified.
 
 Run tests: `python -m pytest -q analysis_2027/test_engine.py`.
 This is not a backtested profitable strategy; test indicator parity and walk-forward performance after costs.

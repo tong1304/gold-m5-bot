@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.3-preview"
+VERSION = "2027.4-preview"
 
 @dataclass(frozen=True)
 class Config:
@@ -82,6 +82,12 @@ def indicators(frame, cfg):
     f["atr"]=wilder(tr,14)
     return f
 
+class CandleDataError(ValueError):
+    def __init__(self, code, message, **details):
+        super().__init__(message)
+        self.code=code
+        self.details=details
+
 def closed_m5(raw, now):
     """Assumes UTC candle OPEN timestamps; rejects stale and malformed data."""
     now=pd.Timestamp(now)
@@ -96,17 +102,23 @@ def closed_m5(raw, now):
     f=f.sort_values("datetime").reset_index(drop=True)
     f=f[f.datetime+pd.Timedelta(minutes=5)<=now].reset_index(drop=True)
     if len(f)<1200 or f.datetime.duplicated().any():
-        raise ValueError("Insufficient or duplicate candles")
+        raise CandleDataError("INSUFFICIENT_OR_DUPLICATE_CANDLES","Insufficient or duplicate candles",closed_count=len(f))
     if not np.isfinite(f[cols[1:]].to_numpy()).all():
-        raise ValueError("Non-finite candles")
+        raise CandleDataError("NONFINITE_CANDLES","Non-finite candles")
     if ((f.low<=0)|(f.high<f[["open","close","low"]].max(axis=1))|(f.low>f[["open","close"]].min(axis=1))).any():
-        raise ValueError("Invalid OHLC")
+        raise CandleDataError("INVALID_OHLC","Invalid OHLC")
     if not (f.datetime==f.datetime.dt.floor("5min")).all():
-        raise ValueError("Unaligned M5 timestamps")
-    if now-(f.datetime.iloc[-1]+pd.Timedelta(minutes=5))>pd.Timedelta(seconds=90):
-        raise ValueError("Stale M5 close")
+        raise CandleDataError("UNALIGNED_M5_TIMESTAMPS","Unaligned M5 timestamps")
+    last_close=f.datetime.iloc[-1]+pd.Timedelta(minutes=5)
+    expected=now.floor("5min")
+    if last_close<expected:
+        details={"latest_closed_at":last_close.isoformat(),"expected_closed_at":expected.isoformat(),
+                 "seconds_since_expected_close":float((now-expected).total_seconds())}
+        if now-expected<=pd.Timedelta(seconds=90):
+            raise CandleDataError("AWAITING_LATEST_CLOSED_CANDLE","Stale M5 close; waiting for latest candle",**details)
+        raise CandleDataError("STALE_M5_DATA","Stale M5 close",**details)
     if not (f.datetime.tail(12).diff().dropna()==pd.Timedelta(minutes=5)).all():
-        raise ValueError("Recent M5 gap")
+        raise CandleDataError("RECENT_M5_GAP","Recent M5 gap")
     return f
 
 def higher(f, minutes, now):
@@ -149,7 +161,11 @@ def analyze(raw, now, cfg=Config(), quote=None):
     """Return WAIT or a paper signal. No future bars, no ZigZag repaint."""
     if not (0<cfg.fast<cfg.slow<=60 and cfg.reward_risk>=2 and 3<=cfg.pullback_bars<=20):
         raise ValueError("Invalid configuration")
-    f=closed_m5(raw,now)
+    try:
+        f=closed_m5(raw,now)
+    except CandleDataError as exc:
+        return {"version":VERSION,"symbol":"GOLD","timeframe":"M5","state":"WAIT","reason":exc.code,
+                "data_diagnostics":exc.details,"live_orders_allowed":False}
     slot=f.datetime.iloc[-1]+pd.Timedelta(minutes=5)
     result={"version":VERSION,"symbol":"GOLD","timeframe":"M5","closed_at":slot.isoformat(),"state":"WAIT","live_orders_allowed":False}
     def wait(reason,**kw):
@@ -162,6 +178,11 @@ def analyze(raw, now, cfg=Config(), quote=None):
     directions=[bias(x) for x in (h1,m15,m5)]
     result["indicators"]={name:snapshot(df,minutes) for name,df,minutes in (("H1",h1,60),("M15",m15,15),("M5",m5,5))}
     result["bias"]=directions
+    age=float((pd.Timestamp(now)-slot).total_seconds())
+    result["seconds_since_close"]=age
+    result["entry_window_open"]=0<=age<=90
+    if not result["entry_window_open"]:
+        return wait("AWAITING_NEXT_M5_CLOSE")
     if not directions[0] or len(set(directions))!=1:
         return wait("MTF_NOT_ALIGNED",bias=directions)
     d=directions[0]
