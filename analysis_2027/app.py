@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 from flask import Flask, jsonify
-from analysis_2027.engine import Config, VERSION, analyze
+from analysis_2027.engine import Config, VERSION, analyze, indicator_profile
 from mt5_data import LSEMarketData
 
 app=Flask(__name__)
@@ -122,7 +122,7 @@ def start():
 @app.get("/health")
 def health():
     cfg=settings()
-    return jsonify(service="gold-m5-bot",version=VERSION,enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method)
+    return jsonify(service="gold-m5-bot",version=VERSION,enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
 
 @app.get("/")
 @app.get("/signal")

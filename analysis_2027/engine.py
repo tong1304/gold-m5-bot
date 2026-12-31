@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.2-preview"
+VERSION = "2027.3-preview"
 
 @dataclass(frozen=True)
 class Config:
@@ -16,6 +16,21 @@ class Config:
     max_spread_atr: float = .15
     max_entry_drift_atr: float = .30
     pullback_bars: int = 8
+
+def indicator_profile(cfg):
+    return {
+        "ma": {"yellow":{"period":cfg.fast,"method":cfg.ma_method,"applied_to":"Close","shift":0},
+               "purple":{"period":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},
+               "green":{"period":1,"method":"SMA","applied_to":"Close","shift":0,"role":"diagnostic_only"}},
+        "osma":{"fast_ema":4,"slow_ema":9,"signal_period":4,"signal_method":cfg.signal_method,"applied_to":"Close"},
+        "macd_fast":{"fast_ema":6,"slow_ema":13,"signal_period":5,"signal_method":cfg.signal_method,"applied_to":"Close","source_settings_verified":False},
+        "macd_slow":{"fast_ema":12,"slow_ema":26,"signal_period":9,"signal_method":cfg.signal_method,"applied_to":"Close"},
+        "rsi":{"period":14,"applied_to":"Close","display_levels":[30,70],"strategy_midline":50},
+        "ac":{"ao_fast_sma":5,"ao_slow_sma":34,"ac_sma":5,"applied_to":"Median"},
+        "zigzag_reference":{"depth":12,"deviation":5,"backstep":3,"used_for_signals":False},
+        "structure":{"method":"confirmed_pivots","left_bars":2,"right_bars":2},
+        "atr":{"period":14}
+    }
 
 def ma(x, n, method="EMA"):
     if method == "EMA":
@@ -50,6 +65,7 @@ def indicators(frame, cfg):
     f = frame.copy().reset_index(drop=True)
     c,h,l = f.close,f.high,f.low
     f["fast"],f["slow"] = ma(c,cfg.fast,cfg.ma_method),ma(c,cfg.slow,cfg.ma_method)
+    f["ma1"] = ma(c,1,"SMA")
     a,b = macd(c,4,9,4,cfg.signal_method)
     f["osma"] = a-b
     f["macd_fast"],f["signal_fast"] = macd(c,6,13,5,cfg.signal_method)
@@ -119,6 +135,16 @@ def bias(f):
         return -1
     return 0
 
+def snapshot(f, minutes):
+    """Expose values of the last CLOSED bar without altering signal rules."""
+    row,prev=f.iloc[-1],f.iloc[-2]
+    keys=("close","fast","slow","ma1","osma","macd_fast","signal_fast",
+          "macd_slow","signal_slow","rsi","ac","atr")
+    out={k:float(row[k]) if np.isfinite(row[k]) else None for k in keys}
+    out["closed_at"]=(row.datetime+pd.Timedelta(minutes=minutes)).isoformat()
+    out["ac_color"]="green" if row.ac>prev.ac else "red" if row.ac<prev.ac else "unchanged"
+    return out
+
 def analyze(raw, now, cfg=Config(), quote=None):
     """Return WAIT or a paper signal. No future bars, no ZigZag repaint."""
     if not (0<cfg.fast<cfg.slow<=60 and cfg.reward_risk>=2 and 3<=cfg.pullback_bars<=20):
@@ -134,6 +160,8 @@ def analyze(raw, now, cfg=Config(), quote=None):
             return wait("HIGHER_TIMEFRAME_NOT_READY")
     h1,m15,m5=[indicators(df,cfg) for df in frames]
     directions=[bias(x) for x in (h1,m15,m5)]
+    result["indicators"]={name:snapshot(df,minutes) for name,df,minutes in (("H1",h1,60),("M15",m15,15),("M5",m5,5))}
+    result["bias"]=directions
     if not directions[0] or len(set(directions))!=1:
         return wait("MTF_NOT_ALIGNED",bias=directions)
     d=directions[0]

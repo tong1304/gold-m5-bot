@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from analysis_2027.engine import Config, analyze, closed_m5, higher, indicators, pivots
+from analysis_2027.engine import Config, analyze, closed_m5, higher, indicators, pivots, indicator_profile
 
 NOW=pd.Timestamp("2027-01-05T12:00:10Z")
 
@@ -57,3 +57,25 @@ def test_confirmed_mt5_sma_settings():
     f=indicators(raw,cfg)
     for name,n in (("fast",14),("slow",30)):
         np.testing.assert_allclose(f[name].to_numpy(),raw.close.rolling(n).mean().to_numpy(),equal_nan=True)
+
+def test_indicator_profile_and_formulas():
+    cfg=Config()
+    profile=indicator_profile(cfg)
+    assert profile["zigzag_reference"]=={"depth":12,"deviation":5,"backstep":3,"used_for_signals":False}
+    raw=candles()
+    raw["close"]+=.03*np.sin(np.arange(len(raw)))
+    f=indicators(raw,cfg)
+    np.testing.assert_allclose(f.ma1,raw.close)
+    for fast,slow,period,main_key,signal_key in [(6,13,5,"macd_fast","signal_fast"),(12,26,9,"macd_slow","signal_slow")]:
+        expected=raw.close.ewm(span=fast,adjust=False,min_periods=fast).mean()-raw.close.ewm(span=slow,adjust=False,min_periods=slow).mean()
+        np.testing.assert_allclose(f[main_key],expected,equal_nan=True)
+        np.testing.assert_allclose(f[signal_key],expected.rolling(period).mean(),equal_nan=True)
+    m=raw.close.ewm(span=4,adjust=False,min_periods=4).mean()-raw.close.ewm(span=9,adjust=False,min_periods=9).mean()
+    np.testing.assert_allclose(f.osma,m-m.rolling(4).mean(),equal_nan=True)
+
+def test_wait_exposes_closed_bar_values():
+    r=analyze(candles(),NOW)
+    assert r["state"]=="WAIT"
+    assert set(r["indicators"])=={"H1","M15","M5"}
+    assert r["indicators"]["M5"]["closed_at"]==NOW.floor("5min").isoformat()
+    assert r["indicators"]["M5"]["ma1"]==r["indicators"]["M5"]["close"]
