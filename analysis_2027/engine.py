@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.11-preview"
+VERSION = "2027.12-preview"
 
 @dataclass(frozen=True)
 class Config:

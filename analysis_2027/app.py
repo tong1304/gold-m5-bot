@@ -15,10 +15,13 @@ from analysis_2027.backtest_pullback import run_pullback
 from analysis_2027.opportunity import run_opportunity
 from analysis_2027.live_opportunity import analyze_opportunities, format_alert, PROFILES
 from mt5_data import LSEMarketData
+from analysis_2027.heartbeat import heartbeat_slot, next_slot, heartbeat_message, quote_view
 
 app=Flask(__name__)
 lock=threading.Lock()
 started=False
+heartbeat_status={"state":"NOT_STARTED","version":VERSION}
+last_heartbeat_quote=None
 status={"state":"NOT_STARTED","version":VERSION}
 backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
 m5_backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
@@ -63,12 +66,16 @@ def send(signal):
     # MA settings confirmed from screenshots; live-market alert delivery still requires explicit opt-in.
     if not enabled("ANALYSIS_2027_MA_CONFIRMED"):
         return "MA_SETTINGS_NOT_CONFIRMED"
+    return send_text(format_alert(signal),signal["closed_at"])
+
+def send_text(message,slot):
+    if not enabled("ANALYSIS_2027_TELEGRAM"):
+        return "DISABLED"
     token=os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")
     chat=os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID")
     if not token or not chat:
         return "TELEGRAM_NOT_CONFIGURED"
-    message=format_alert(signal)
-    if not claim(signal["closed_at"]):
+    if not claim(slot):
         return "ALREADY_CLAIMED"
     try:
         response=requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
@@ -132,6 +139,7 @@ def maybe_backtest(raw,now,cfg):
     threading.Thread(target=work,daemon=True,name="analysis-2027-backtest").start()
 
 def run():
+    global last_heartbeat_quote
     provider=None
     next_attempt=0.0
     while True:
@@ -159,6 +167,9 @@ def run():
                     if isinstance(ts,(int,float)):
                         ts=pd.to_datetime(ts,unit="ms" if abs(ts)>1e11 else "s",utc=True)
                     quote={"bid":tick.get("bid"),"ask":tick.get("ask"),"timestamp":ts}
+                if quote_view(quote,datetime.now(timezone.utc))["price_state"]!="UNAVAILABLE":
+                    with lock:
+                        last_heartbeat_quote=dict(quote)
                 stage="CONFIGURATION"
                 cfg=settings()
                 maybe_backtest(raw.copy(),datetime.now(timezone.utc),cfg)
@@ -175,6 +186,38 @@ def run():
             next_attempt=time.monotonic()+60
         time.sleep(5)
 
+def run_heartbeat():
+    global heartbeat_status
+    attempted=None
+    while True:
+        now=datetime.now(timezone.utc)
+        slot=heartbeat_slot(now)
+        if slot is not None and slot!=attempted and enabled("ANALYSIS_2027_TELEGRAM"):
+            attempted=slot
+            with lock:
+                quote=dict(last_heartbeat_quote) if last_heartbeat_quote else None
+                scanner=dict(status)
+            try:
+                message,q=heartbeat_message(slot,now,quote,scanner,market_open(now))
+                delivery=send_text(message,"heartbeat:"+slot.isoformat())
+                result={"state":delivery,"version":VERSION,"slot":slot.isoformat(),
+                        "attempted_at":now.isoformat(),"scanner_state":scanner.get("state"),
+                        "scanner_updated_at":scanner.get("updated_at"),**q}
+            except Exception as exc:
+                result={"state":"ERROR","version":VERSION,"slot":slot.isoformat(),
+                        "attempted_at":now.isoformat(),"error_type":type(exc).__name__}
+            with lock:
+                heartbeat_status=result
+        time.sleep(5)
+
+@app.get("/heartbeat")
+def heartbeat():
+    with lock:
+        result=dict(heartbeat_status)
+    now=datetime.now(timezone.utc)
+    return jsonify(**result,enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM"),
+                   timezone="Asia/Bangkok",minutes=[0,30],next_slot=next_slot(now).isoformat())
+
 @app.before_request
 def start():
     global started
@@ -184,11 +227,12 @@ def start():
         if not started:
             started=True
             threading.Thread(target=run,daemon=True,name="analysis-2027").start()
+            threading.Thread(target=run_heartbeat,daemon=True,name="analysis-2027-heartbeat").start()
 
 @app.get("/health")
 def health():
     cfg=settings()
-    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_live_alert",alert_mode="LIVE_MARKET",live_alerts_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM") and enabled("ANALYSIS_2027_MA_CONFIRMED") and bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
+    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_live_alert",alert_mode="LIVE_MARKET",heartbeat_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM"),heartbeat_timezone="Asia/Bangkok",heartbeat_minutes=[0,30],live_alerts_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM") and enabled("ANALYSIS_2027_MA_CONFIRMED") and bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
 
 @app.get("/")
 @app.get("/signal")

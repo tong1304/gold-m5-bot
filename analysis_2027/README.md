@@ -1,4 +1,4 @@
-# GOLD M5 BOT — 2027.11-preview
+# GOLD M5 BOT — 2027.12-preview
 
 This branch preserves the 2026 code but uses a separate runtime entrypoint:
 `gunicorn --workers 1 --threads 4 analysis_2027.app:app`.
@@ -78,3 +78,7 @@ Legacy replay endpoints unchanged; historical replay itself never sends Telegram
 
 ## 2027.11 — LIVE MARKET manual alerts
 User opted in to live-market signal alerts. The existing 2027.10 frozen profiles, evidence warnings, candle/quote checks, pricing, deduplication and environment gates are unchanged. The opportunity runtime returns LIVE_SIGNAL instead of PAPER_SIGNAL, with alert_mode LIVE_MARKET; legacy research engine retains PAPER_SIGNAL. Telegram heading is LIVE SIGNAL, meaning actual LSE market data rather than historical replay, not validated profitability or order execution. Negative-net-R breakout remains observation only. No automatic order placement, no manual position tracking, no strategy promotion. /health exposes live_alerts_enabled for the combined configured gates; it does not prove successful delivery. /signal reports Telegram delivery status when an eligible live signal occurs. No new environment keys required.
+
+
+## 2027.12 — half-hour Telegram heartbeat
+Separate heartbeat worker starts with the scanner on first HTTP request. At Thai local minute 00 or 30, checks every five seconds and attempts once per slot within a 120-second grace window. No catch-up after missed slots. Uses existing ENABLED and TELEGRAM gates and credentials, not the MA gate; no new env required. Uses the last valid actual LSE bid/ask sampled by the scanner, with timestamp and explicit stale label after 60 seconds; never manufactures prices. During scheduled market closure or missing data it sends a status message even without a current price. Scanner health is reported separately, including last decision and potential staleness; a heartbeat alone is not proof the scanner or provider is healthy. Separate SQLite slot prefix heartbeat: avoids collision with entry alerts. One process/replica assumed; durable disk needed for dedup across redeploys. Failed/uncertain Telegram delivery not retried. /heartbeat exposes last attempt, price status and next slot, /health exposes configuration. Render sleep/outage may prevent delivery entirely. Strategy rules and live entry alerts unchanged.

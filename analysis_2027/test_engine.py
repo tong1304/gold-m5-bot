@@ -314,3 +314,26 @@ def test_live_opportunity_all_profiles_and_conflict(monkeypatch):
     msg=live.format_alert(r)
     assert "Pivot" in msg and "Net R" in msg and "LIVE SIGNAL" in msg and "ยังไม่ผ่านการยืนยันระยะยาว" in msg
     assert all(s in msg for s in ("Trend Pullback","Reversal","Breakout","Sideway"))
+
+
+def test_half_hour_heartbeat_slots_and_quote_labels():
+    from datetime import datetime, timedelta, timezone
+    from analysis_2027.heartbeat import heartbeat_slot,next_slot,heartbeat_message,quote_view
+    now=datetime(2026,12,31,9,30,0,tzinfo=timezone.utc)
+    slot=heartbeat_slot(now)
+    assert slot.hour==16 and slot.minute==30
+    assert heartbeat_slot(now+timedelta(seconds=119))==slot
+    assert heartbeat_slot(now+timedelta(seconds=120)) is None
+    assert heartbeat_slot(now-timedelta(seconds=1)) is None
+    assert next_slot(now).hour==17 and next_slot(now).minute==0
+    q={"bid":3500.0,"ask":3500.4,"timestamp":now}
+    scanner={"state":"WAIT","reason":"NO_MANDATORY_SETUP","updated_at":now.isoformat()}
+    msg,v=heartbeat_message(slot,now,q,scanner,True)
+    assert v["price_state"]=="FRESH" and "3500.20" in msg and "16:30" in msg
+    assert "กำลังสแกนตลาด" in msg
+    msg,v=heartbeat_message(slot,now+timedelta(minutes=5),q,scanner,True)
+    assert v["price_state"]=="STALE" and "ไม่ใช่ราคาปัจจุบัน" in msg
+    msg,v=heartbeat_message(slot,now,None,scanner,False)
+    assert v["price_state"]=="UNAVAILABLE" and "ตลาดปิดตามตาราง" in msg
+    assert quote_view({**q,"ask":3499},now)["price_state"]=="UNAVAILABLE"
+    assert quote_view({**q,"timestamp":now+timedelta(minutes=1)},now)["price_state"]=="UNAVAILABLE"
