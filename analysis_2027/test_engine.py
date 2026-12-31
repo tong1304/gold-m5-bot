@@ -151,3 +151,45 @@ def test_backtest_progress_and_timeout():
     assert r["processed_steps"]==720
     with pytest.raises(TimeoutError):
         run_backtest(candles(),NOW,time_limit=0)
+
+
+def test_m5_score_weights_and_risk():
+    from analysis_2027.backtest_m5 import WEIGHTS,score_checks,price_candidate
+    assert sum(WEIGHTS.values())==100
+    assert score_checks({k:True for k in WEIGHTS})==100
+    c={"direction":1,"atr":2.,"sl":98.,"signal_close":100.,"barriers":[],"room":None,
+       "strategy":"breakout","side":"BUY","score":85,"checks":{}}
+    p,reason=price_candidate(c,100.,.30,.05,Config())
+    assert reason is None and p["tp2"]-p["fill"]==pytest.approx(2*p["risk"])
+    assert price_candidate(c,100.,.31,.05,Config())[1]=="SPREAD_TOO_HIGH"
+    c["room"]=101.
+    assert price_candidate(c,100.,.30,.05,Config())[1]=="INSUFFICIENT_ROOM_TO_TARGET"
+
+def test_m5_replay_independent_and_no_future(monkeypatch):
+    import analysis_2027.backtest_m5 as m
+    raw=candles().iloc[:1210].copy()
+    now=raw.datetime.iloc[-1]+pd.Timedelta(minutes=5)
+    # Force a deterministic candidate to exercise fill/exit path at every threshold.
+    def candidate(frame,cfg):
+        assert len(frame)==71
+        a=frame.iloc[-1]
+        return {"breakout":{"direction":1,"atr":2.,"sl":float(a.close)-2,
+            "signal_close":float(a.close),"barriers":[],"room":None,
+            "strategy":"breakout","side":"BUY","score":85,"checks":{}}},{}
+    monkeypatch.setattr(m,"candidates",candidate)
+    future=raw.iloc[-1:].assign(datetime=now,close=9999)
+    r=m.run_m5_backtest(pd.concat([raw,future]),now,max_hold=1)
+    assert r["bars"]==1210 and r["evaluation_bars"]==10
+    assert r["higher_timeframes_used"] is False and r["telegram_sent"] is False
+    assert r["processed_steps"]==210
+    assert set(r["strategies"])==set(m.STRATEGIES)
+    assert r["strategies"]["breakout"]["85"]["all"]["trades"]==10
+    assert r["strategies"]["breakout"]["90"]["all"]["trades"]==0
+    assert r["strategies"]["breakout"]["85"]["recent_trades"][0]["entry_at"]==raw.datetime.iloc[1200].isoformat()
+
+def test_m5_real_candidate_smoke():
+    from analysis_2027.backtest_m5 import run_m5_backtest
+    raw=candles().iloc[:1205]
+    r=run_m5_backtest(raw,raw.datetime.iloc[-1]+pd.Timedelta(minutes=5))
+    assert r["state"]=="COMPLETE"
+    assert all(len(v)==5 for v in r["strategies"].values())

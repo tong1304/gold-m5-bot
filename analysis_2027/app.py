@@ -10,6 +10,7 @@ import requests
 from flask import Flask, jsonify
 from analysis_2027.engine import Config, VERSION, analyze, indicator_profile
 from analysis_2027.backtest import run_backtest
+from analysis_2027.backtest_m5 import run_m5_backtest
 from mt5_data import LSEMarketData
 
 app=Flask(__name__)
@@ -17,6 +18,7 @@ lock=threading.Lock()
 started=False
 status={"state":"NOT_STARTED","version":VERSION}
 backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
+m5_backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
 backtest_running=False
 backtest_next=0.0
 DB=os.getenv("ANALYSIS_2027_DB","/tmp/gold-analysis-2027.sqlite3")
@@ -82,37 +84,50 @@ def send(signal):
         return "FAILED_OR_UNCERTAIN"
 
 def maybe_backtest(raw,now,cfg):
-    global backtest_running,backtest_next,backtest_status
+    global backtest_running,backtest_next,backtest_status,m5_backtest_status
     with lock:
         if backtest_running or time.monotonic()<backtest_next:
             return
         backtest_running=True
+        backtest_status={"state":"QUEUED","version":VERSION,"reason":"M5_REPLAY_FIRST"}
+        m5_backtest_status={"state":"QUEUED","version":VERSION}
+    def job(fn,which):
+        global backtest_status,m5_backtest_status
         started_at=datetime.now(timezone.utc).isoformat()
-        start_clock=time.monotonic()
-        backtest_status={"state":"RUNNING","version":VERSION,"stage":"prepare","processed":0,
-                         "total":None,"progress_pct":0,"started_at":started_at,"updated_at":started_at}
-    def progress(stage,processed,total):
-        with lock:
-            backtest_status.update(stage=stage,processed=processed,total=total or None,
-                progress_pct=round(100*processed/total,2) if total else 0,
-                elapsed_seconds=round(time.monotonic()-start_clock,2),
-                updated_at=datetime.now(timezone.utc).isoformat())
-    def work():
-        global backtest_running,backtest_next,backtest_status
-        try:
-            result=run_backtest(raw,now,cfg,progress=progress,time_limit=180)
-            delay=21600
-        except Exception as exc:
+        clock=time.monotonic()
+        state={"state":"RUNNING","version":VERSION,"stage":"prepare","processed":0,
+               "total":None,"progress_pct":0,"started_at":started_at,"updated_at":started_at}
+        def publish_job(value):
+            global backtest_status,m5_backtest_status
             with lock:
-                last_progress=dict(backtest_status)
-            result={**last_progress,"state":"ERROR","version":VERSION,"error_type":type(exc).__name__,
+                if which=="m5": m5_backtest_status=dict(value)
+                else: backtest_status=dict(value)
+        publish_job(state)
+        def progress(stage,processed,total):
+            state.update(stage=stage,processed=processed,total=total or None,
+                progress_pct=round(100*processed/total,2) if total else 0,
+                elapsed_seconds=round(time.monotonic()-clock,2),
+                updated_at=datetime.now(timezone.utc).isoformat())
+            publish_job(state)
+        try:
+            result=fn(raw,now,cfg,progress=progress,time_limit=180)
+        except Exception as exc:
+            result={**state,"state":"ERROR","error_type":type(exc).__name__,
                     "reason":"BACKTEST_TIMEOUT" if isinstance(exc,TimeoutError) else "BACKTEST_FAILED"}
-            delay=600
-        with lock:
-            backtest_status={**result,"started_at":started_at,"updated_at":datetime.now(timezone.utc).isoformat(),
-                             "elapsed_seconds":round(time.monotonic()-start_clock,2)}
-            backtest_running=False
-            backtest_next=time.monotonic()+delay
+        publish_job({**result,"started_at":started_at,"updated_at":datetime.now(timezone.utc).isoformat(),
+                     "elapsed_seconds":round(time.monotonic()-clock,2)})
+        return result.get("state")=="COMPLETE"
+    def work():
+        global backtest_running,backtest_next
+        ok=False
+        try:
+            a=job(run_m5_backtest,"m5")
+            b=job(run_backtest,"legacy")
+            ok=a and b
+        finally:
+            with lock:
+                backtest_running=False
+                backtest_next=time.monotonic()+(21600 if ok else 600)
     threading.Thread(target=work,daemon=True,name="analysis-2027-backtest").start()
 
 def run():
@@ -184,8 +199,15 @@ def signal():
 
 @app.get("/backtest")
 def backtest():
+    return backtest_response(False)
+
+@app.get("/backtest/m5")
+def backtest_m5():
+    return backtest_response(True)
+
+def backtest_response(m5):
     with lock:
-        result=dict(backtest_status)
+        result=dict(m5_backtest_status if m5 else backtest_status)
     if result.get("state")=="RUNNING" and result.get("updated_at"):
         age=(datetime.now(timezone.utc)-datetime.fromisoformat(result["updated_at"])).total_seconds()
         result["heartbeat_age_seconds"]=round(age,2)

@@ -1,4 +1,4 @@
-# GOLD M5 BOT — 2027.6-preview
+# GOLD M5 BOT — 2027.7-preview
 
 This branch preserves the 2026 code but uses a separate runtime entrypoint:
 `gunicorn --workers 1 --threads 4 analysis_2027.app:app`.
@@ -34,3 +34,7 @@ GET /backtest returns cached JSON; bounded worker uses the existing scanner's hi
 
 ## Replay performance 2027.6
 Vectorized confirmed pivots and Wilder smoothing, reuse identical M5 setup decisions across independent simulation modes, omit diagnostics during replay only. Live strategy conditions are unchanged. /backtest exposes stage, processed, total, progress_pct, timestamps and heartbeat age; a cooperative 180-second replay deadline returns BACKTEST_TIMEOUT and retry is scheduled by the existing scanner. A heartbeat older than 180 seconds is reported as STALLED; it does not start duplicate workers. These are safeguards, not a measured Render runtime guarantee.
+
+
+## Pure M5 research replay 2027.7
+GET /backtest/m5 returns the new replay. GET /backtest retains the 3-mode legacy replay; jobs execute sequentially, new M5 first, with separate progress and 180-second cooperative deadline per job. No additional LSE requests. Same latest up to 2400 closed M5 bars, first 1200 warm-up for comparison; no H1/M15 construction or readiness gate in new replay. Four independently tested setups: trend pullback (aligned M5 SMA, pullback, trigger), reversal (prior opposite trend, confirmed swing break, trigger), breakout (prior 20-bar range break), sideway (flat MA, bounded range, rejection). The modes may overlap; not a combined portfolio. Score weights 20/20/15/10/10/10/5/10 for MA/structure/MACD fast/MACD slow/OsMA/RSI/AC/price action. Test 70/75/80/85/90, 20 independent variants. All must pass mandatory setup, spread, fill drift, stop range and barrier filters; scores are not probabilities. TP2 is set to 2R from simulated fill; same cost assumptions as legacy but target placement differs slightly due to slippage. Results include buys/sells, entry-defined 70/30 splits, after-cost metrics, wait reasons and recent trades. OHLC only, no actual bid/ask or tick sequencing. Live strict strategy, Telegram gates and old replay retained. No optimization or automatic promotion. Real performance requires much more history and broker-specific costs.
