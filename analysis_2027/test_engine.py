@@ -129,3 +129,25 @@ def test_backtest_smoke_no_future_bar():
     assert set(r["modes"])=={"strict","neutral_h1","m5_only"}
     assert all(x["all"]["trades"]==0 for x in r["modes"].values())
     assert r["telegram_sent"] is False
+
+
+def test_vector_pivots_matches_reference_and_ties():
+    rng=np.random.default_rng(42)
+    f=pd.DataFrame({"high":rng.integers(0,10,300),"low":rng.integers(0,10,300)})
+    for n in (1,2,5):
+        hi=[];lo=[]
+        for i in range(n,len(f)-n):
+            h=f.high.iloc[i-n:i+n+1];l=f.low.iloc[i-n:i+n+1]
+            if f.high.iloc[i]==h.max() and (h==h.max()).sum()==1: hi.append((i,float(f.high.iloc[i])))
+            if f.low.iloc[i]==l.min() and (l==l.min()).sum()==1: lo.append((i,float(f.low.iloc[i])))
+        assert pivots(f,n)==(hi,lo)
+
+def test_backtest_progress_and_timeout():
+    from analysis_2027.backtest import run_backtest
+    calls=[]
+    r=run_backtest(candles(),NOW,progress=lambda *args:calls.append(args))
+    assert calls[0]==("prepare",0,0)
+    assert calls[-1][1]==calls[-1][2]==720
+    assert r["processed_steps"]==720
+    with pytest.raises(TimeoutError):
+        run_backtest(candles(),NOW,time_limit=0)

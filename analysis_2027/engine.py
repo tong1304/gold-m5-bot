@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.5-preview"
+VERSION = "2027.6-preview"
 
 @dataclass(frozen=True)
 class Config:
@@ -46,15 +46,15 @@ def ma(x, n, method="EMA"):
 
 def wilder(x,n):
     x = x.astype(float)
-    out = pd.Series(np.nan,index=x.index,dtype=float)
-    seed = x.rolling(n).mean().first_valid_index()
-    if seed is None:
-        return out
-    j = x.index.get_loc(seed)
-    out.iloc[j] = x.iloc[j-n+1:j+1].mean()
-    for k in range(j+1,len(x)):
-        out.iloc[k] = (out.iloc[k-1]*(n-1)+x.iloc[k])/n
-    return out
+    values=x.to_numpy(dtype=float)
+    out=np.full(len(values),np.nan,dtype=float)
+    seed=x.rolling(n).mean().first_valid_index()
+    if seed is not None:
+        j=x.index.get_loc(seed)
+        out[j]=values[j-n+1:j+1].mean()
+        for k in range(j+1,len(values)):
+            out[k]=(out[k-1]*(n-1)+values[k])/n
+    return pd.Series(out,index=x.index)
 
 def macd(c, a, b, s, method):
     main = ma(c,a)-ma(c,b)
@@ -129,15 +129,15 @@ def higher(f, minutes, now):
 
 def pivots(f, n=2):
     """A pivot is known only after n subsequent CLOSED bars."""
-    highs,lows=[],[]
-    for i in range(n,len(f)-n):
-        h=f.high.iloc[i-n:i+n+1]
-        l=f.low.iloc[i-n:i+n+1]
-        if f.high.iloc[i]==h.max() and (h==h.max()).sum()==1:
-            highs.append((i,float(f.high.iloc[i])))
-        if f.low.iloc[i]==l.min() and (l==l.min()).sum()==1:
-            lows.append((i,float(f.low.iloc[i])))
-    return highs,lows
+    if n<1 or len(f)<2*n+1:
+        return [],[]
+    def find(series,highest):
+        values=series.to_numpy(dtype=float)
+        windows=np.lib.stride_tricks.sliding_window_view(values,2*n+1)
+        extreme=np.nanmax(windows,axis=1) if highest else np.nanmin(windows,axis=1)
+        valid=(windows[:,n]==extreme)&((windows==extreme[:,None]).sum(axis=1)==1)
+        return [(int(i+n),float(values[i+n])) for i in np.flatnonzero(valid)]
+    return find(f.high,True),find(f.low,False)
 
 def bias(f):
     a,b=f.iloc[-1],f.iloc[-4]
@@ -179,7 +179,7 @@ def direction_for(directions,mode="strict"):
         return s
     raise ValueError("Unknown trend filter")
 
-def evaluate_frames(frames,now,cfg,quote=None,mode="strict"):
+def evaluate_frames(frames,now,cfg,quote=None,mode="strict",diagnostics=True):
     """Shared live/replay decision; frames contain only closed bars."""
     slot=frames[-1].datetime.iloc[-1]+pd.Timedelta(minutes=5)
     result={"version":VERSION,"symbol":"GOLD","timeframe":"M5","closed_at":slot.isoformat(),"state":"WAIT","live_orders_allowed":False}
@@ -190,7 +190,8 @@ def evaluate_frames(frames,now,cfg,quote=None,mode="strict"):
             return wait("HIGHER_TIMEFRAME_NOT_READY")
     h1,m15,m5=frames
     directions=[bias(x) for x in (h1,m15,m5)]
-    result["indicators"]={name:snapshot(df,minutes) for name,df,minutes in (("H1",h1,60),("M15",m15,15),("M5",m5,5))}
+    if diagnostics:
+        result["indicators"]={name:snapshot(df,minutes) for name,df,minutes in (("H1",h1,60),("M15",m15,15),("M5",m5,5))}
     result["bias"]=directions
     age=float((pd.Timestamp(now)-slot).total_seconds())
     result["seconds_since_close"]=age
@@ -215,7 +216,7 @@ def evaluate_frames(frames,now,cfg,quote=None,mode="strict"):
         touched=((prior.high>=prior.fast-.15*atr)&(prior.close<=prior.slow)).any()
         trigger=a.close<min(b.low,c.low) and a.close<a.open and a.close<a.fast
         stop=float(prior.high.max()+.15*atr)
-    diff=m5.macd_fast-m5.signal_fast
+    diff=m5.macd_fast.tail(4)-m5.signal_fast.tail(4)
     crosses=any(d*diff.iloc[i]>0 and d*diff.iloc[i-1]<=0 for i in (-3,-2,-1))
     checks={
         "MTF":True,"structure":bool(structure),"pullback":bool(touched),

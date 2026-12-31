@@ -87,17 +87,30 @@ def maybe_backtest(raw,now,cfg):
         if backtest_running or time.monotonic()<backtest_next:
             return
         backtest_running=True
-        backtest_status={"state":"RUNNING","version":VERSION}
+        started_at=datetime.now(timezone.utc).isoformat()
+        start_clock=time.monotonic()
+        backtest_status={"state":"RUNNING","version":VERSION,"stage":"prepare","processed":0,
+                         "total":None,"progress_pct":0,"started_at":started_at,"updated_at":started_at}
+    def progress(stage,processed,total):
+        with lock:
+            backtest_status.update(stage=stage,processed=processed,total=total or None,
+                progress_pct=round(100*processed/total,2) if total else 0,
+                elapsed_seconds=round(time.monotonic()-start_clock,2),
+                updated_at=datetime.now(timezone.utc).isoformat())
     def work():
         global backtest_running,backtest_next,backtest_status
         try:
-            result=run_backtest(raw,now,cfg)
+            result=run_backtest(raw,now,cfg,progress=progress,time_limit=180)
             delay=21600
         except Exception as exc:
-            result={"state":"ERROR","version":VERSION,"error_type":type(exc).__name__}
+            with lock:
+                last_progress=dict(backtest_status)
+            result={**last_progress,"state":"ERROR","version":VERSION,"error_type":type(exc).__name__,
+                    "reason":"BACKTEST_TIMEOUT" if isinstance(exc,TimeoutError) else "BACKTEST_FAILED"}
             delay=600
         with lock:
-            backtest_status=result
+            backtest_status={**result,"started_at":started_at,"updated_at":datetime.now(timezone.utc).isoformat(),
+                             "elapsed_seconds":round(time.monotonic()-start_clock,2)}
             backtest_running=False
             backtest_next=time.monotonic()+delay
     threading.Thread(target=work,daemon=True,name="analysis-2027-backtest").start()
@@ -172,4 +185,11 @@ def signal():
 @app.get("/backtest")
 def backtest():
     with lock:
-        return jsonify(backtest_status)
+        result=dict(backtest_status)
+    if result.get("state")=="RUNNING" and result.get("updated_at"):
+        age=(datetime.now(timezone.utc)-datetime.fromisoformat(result["updated_at"])).total_seconds()
+        result["heartbeat_age_seconds"]=round(age,2)
+        if age>180:
+            result["state"]="STALLED"
+            result["reason"]="NO_PROGRESS_HEARTBEAT"
+    return jsonify(result)

@@ -1,6 +1,7 @@
 """Bounded OHLC replay; no network, orders or Telegram."""
 from collections import Counter
 from dataclasses import asdict
+import time
 import numpy as np
 import pandas as pd
 from analysis_2027.engine import Config, VERSION, indicators, higher, evaluate_frames, direction_for, bias
@@ -58,17 +59,23 @@ def metrics(trades):
             "exit_reasons":dict(Counter(t["exit_reason"] for t in trades)),
             "small_sample":len(vals)<100}
 
-def run_backtest(raw,now,cfg=Config(),spread=.30,slippage=.05,commission=.07,max_hold=48):
+def run_backtest(raw,now,cfg=Config(),spread=.30,slippage=.05,commission=.07,max_hold=48,progress=None,time_limit=180):
     """Next contiguous M5 open; synthetic bid/ask. Costs USD/oz."""
     if not (np.isfinite([spread,slippage,commission]).all() and min(spread,slippage,commission)>=0 and 1<=max_hold<=288):
         raise ValueError("Invalid costs")
+    started=time.monotonic()
+    if progress: progress("prepare",0,0)
     f=prepare(raw,now)
     h,m,low=[indicators(x,cfg) for x in (higher(f,60,now),higher(f,15,now),f)]
     # Use explicit nanosecond epoch conversion, independent of pandas resolution.
     times=[np.array([t.value for t in x.datetime+pd.Timedelta(minutes=n)],dtype=np.int64) for x,n in ((h,60),(m,15))]
     split=f.datetime.iloc[WARMUP+int((len(f)-WARMUP)*.7)]
     results={}
+    cache={}
+    total=(len(f)-WARMUP)*len(MODES)
+    processed=0
     for mode in MODES:
+        if progress: progress(mode,processed,total)
         trades=[]; reasons=Counter(); pos=None; opened_i=None
         def finish(px,reason,stamp):
             d=1 if pos["side"]=="BUY" else -1
@@ -76,6 +83,10 @@ def run_backtest(raw,now,cfg=Config(),spread=.30,slippage=.05,commission=.07,max
             trades.append({**pos,"exit":float(px),"exit_at":stamp.isoformat(),"exit_reason":reason,
                            "net_usd_per_oz":float(net),"net_r":float(net/pos["risk"])})
         for i in range(WARMUP,len(f)):
+            processed+=1
+            if time.monotonic()-started>time_limit:
+                raise TimeoutError("Replay exceeded cooperative time limit")
+            if progress and (processed%25==0 or processed==total): progress(mode,processed,total)
             bar=f.iloc[i]; stamp=bar.datetime
             gap=stamp-f.datetime.iloc[i-1]!=pd.Timedelta(minutes=5)
             if pos is not None:
@@ -97,7 +108,11 @@ def run_backtest(raw,now,cfg=Config(),spread=.30,slippage=.05,commission=.07,max
                 reasons["MTF_NOT_ALIGNED"]+=1;continue
             mid=float(bar.open)
             quote={"bid":mid-spread/2,"ask":mid+spread/2,"timestamp":stamp}
-            signal=evaluate_frames(frames,stamp,cfg,quote,mode)
+            # All passing modes have the same M5 direction and non-MTF rules.
+            # Each mode still maintains its own independent position/exit history.
+            if i not in cache:
+                cache[i]=evaluate_frames(frames,stamp,cfg,quote,"m5_only",diagnostics=False)
+            signal=cache[i]
             if signal["state"]!="PAPER_SIGNAL":
                 reasons[signal["reason"]]+=1;continue
             d=1 if signal["side"]=="BUY" else -1
@@ -121,7 +136,8 @@ def run_backtest(raw,now,cfg=Config(),spread=.30,slippage=.05,commission=.07,max
             "bars":len(f),"warmup_bars":WARMUP,"evaluation_bars":len(f)-WARMUP,
             "first_evaluated_at":f.datetime.iloc[WARMUP].isoformat(),
             "last_bar_closed_at":(f.datetime.iloc[-1]+pd.Timedelta(minutes=5)).isoformat(),
-            "split_at":split.isoformat(),"config":asdict(cfg),
+            "split_at":split.isoformat(),"config":asdict(cfg),"processed_steps":processed,
+            "elapsed_seconds":round(time.monotonic()-started,2),
             "assumptions":{"spread_usd_per_oz":spread,"slippage_each_side_usd_per_oz":slippage,
                 "roundtrip_commission_usd_per_oz":commission,"max_hold_bars":max_hold,
                 "entry":"next contiguous bar open; midpoint OHLC; synthetic quote",
