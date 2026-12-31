@@ -32,6 +32,9 @@ backtest_next=0.0
 DB=os.getenv("ANALYSIS_2027_DB","/tmp/gold-analysis-2027.sqlite3")
 
 def enabled(name):
+    # Cloudflare cutover: this Render branch is retained as a cold standby.
+    if name in ("ANALYSIS_2027_ENABLED","ANALYSIS_2027_TELEGRAM"):
+        return False
     return os.getenv(name,"false").lower()=="true"
 
 def settings():
@@ -232,7 +235,7 @@ def start():
 @app.get("/health")
 def health():
     cfg=settings()
-    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_live_alert",alert_mode="LIVE_MARKET",heartbeat_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM"),heartbeat_timezone="Asia/Bangkok",heartbeat_minutes=[0,30],live_alerts_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM") and enabled("ANALYSIS_2027_MA_CONFIRMED") and bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
+    return jsonify(service="gold-m5-bot",version=VERSION,cutover="CLOUDFLARE_STANDBY_2027_16",strategy_mode="opportunity_live_alert",alert_mode="LIVE_MARKET",heartbeat_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM"),heartbeat_timezone="Asia/Bangkok",heartbeat_minutes=[0,30],live_alerts_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM") and enabled("ANALYSIS_2027_MA_CONFIRMED") and bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
 
 @app.get("/")
 @app.get("/signal")
