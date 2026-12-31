@@ -193,3 +193,38 @@ def test_m5_real_candidate_smoke():
     r=run_m5_backtest(raw,raw.datetime.iloc[-1]+pd.Timedelta(minutes=5))
     assert r["state"]=="COMPLETE"
     assert all(len(v)==5 for v in r["strategies"].values())
+
+
+def test_pullback_management_only_tightens_and_uses_closed_price():
+    from analysis_2027.backtest_pullback import update_stop,momentum_exit
+    pos={"side":"BUY","fill":100.,"risk":2.,"sl":98.}
+    update_stop(pos,{"close":101.,"atr":1.,"high":110.},"break_even",.3,.05,.07)
+    assert pos["sl"]==98.
+    update_stop(pos,{"close":103.,"atr":1.},"break_even",.3,.05,.07)
+    assert pos["sl"]==pytest.approx(100.12)
+    update_stop(pos,{"close":104.,"atr":1.},"atr_trail",.3,.05,.07)
+    assert pos["sl"]==pytest.approx(102.35)
+    update_stop(pos,{"close":103.,"atr":2.},"atr_trail",.3,.05,.07)
+    assert pos["sl"]==pytest.approx(102.35)
+    assert momentum_exit(pos,{"osma":-.1},{"osma":.1},"osma_exit")
+    assert not momentum_exit(pos,{"osma":-.1},{"osma":-.2},"osma_exit")
+    sell={"side":"SELL","fill":100.,"risk":2.,"sl":102.}
+    update_stop(sell,{"close":97.,"atr":1.},"break_even",.3,.05,.07)
+    assert sell["sl"]==pytest.approx(99.88)
+
+def test_pullback_100_variants_and_thresholds(monkeypatch):
+    import analysis_2027.backtest_pullback as p
+    raw=candles().iloc[:1205].copy()
+    now=raw.datetime.iloc[-1]+pd.Timedelta(minutes=5)
+    def fake(frame,cfg,modes):
+        assert modes==("trend_pullback",)
+        a=frame.iloc[-1]
+        return {"trend_pullback":{"direction":1,"atr":2.,"sl":float(a.close)-2,
+            "signal_close":float(a.close),"barriers":[],"room":None,
+            "strategy":"trend_pullback","side":"BUY","score":95,"checks":{}}},{}
+    monkeypatch.setattr(p,"candidates",fake)
+    r=p.run_pullback(raw,now,max_hold=1)
+    assert r["variant_count"]==100 and r["processed_steps"]==505
+    assert r["telegram_sent"] is False and r["higher_timeframes_used"] is False
+    assert all(v["all"]["trades"]==(0 if v["score"]==100 else 5) for v in r["variants"])
+    assert all(sum(s["trades"] for s in v["sessions"].values())==v["all"]["trades"] for v in r["variants"])

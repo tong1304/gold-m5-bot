@@ -18,7 +18,7 @@ def score_checks(checks):
 def trend(a,b,d):
     return d*(a.fast-a.slow)>0 and d*(a.fast-b.fast)>0 and d*(a.slow-b.slow)>0 and d*(a.close-a.slow)>0
 
-def candidates(frame,cfg):
+def candidates(frame,cfg,modes=STRATEGIES):
     """Only the supplied closed M5 prefix is visible; pivots confirmed before trigger."""
     a,b,c=frame.iloc[-1],frame.iloc[-2],frame.iloc[-3]
     atr=float(a.atr)
@@ -31,7 +31,7 @@ def candidates(frame,cfg):
     flat=abs(b.fast-b.slow)<=.65*atr and abs(b.slow-frame.iloc[-7].slow)<=.45*atr
     diff=frame.macd_fast.tail(4)-frame.signal_fast.tail(4)
     accepted={}; reasons={}
-    for mode in STRATEGIES:
+    for mode in modes:
         valid=[]
         for d in (1,-1):
             up=d==1
