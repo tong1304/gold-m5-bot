@@ -2,10 +2,16 @@ services:
   - type: web
     name: gold-m5-bot
     runtime: python
-    branch: production-v2
-    buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --workers 1 --threads 4 production_v2.app:app
+    branch: analysis-2027
+    buildCommand: pip install -r requirements.txt && python -m pytest -q analysis_2027/test_engine.py
+    startCommand: gunicorn --workers 1 --threads 4 analysis_2027.app:app
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: ANALYSIS_2027_ENABLED
+        value: "false"
+      - key: ANALYSIS_2027_TELEGRAM
+        value: "false"
+      - key: ANALYSIS_2027_MA_CONFIRMED
+        value: "false"
