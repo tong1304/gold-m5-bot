@@ -60,7 +60,7 @@ def claim(slot):
 def send(signal):
     if not enabled("ANALYSIS_2027_TELEGRAM"):
         return "DISABLED"
-    # MA settings confirmed from screenshots; demo delivery still requires explicit opt-in.
+    # MA settings confirmed from screenshots; live-market alert delivery still requires explicit opt-in.
     if not enabled("ANALYSIS_2027_MA_CONFIRMED"):
         return "MA_SETTINGS_NOT_CONFIRMED"
     token=os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")
@@ -166,7 +166,7 @@ def run():
                 decision=analyze_opportunities(raw,datetime.now(timezone.utc),cfg,quote)
                 decision["provider"]="LSE"
                 decision["raw_candle_count"]=len(raw)
-                if decision["state"]=="PAPER_SIGNAL":
+                if decision["state"]=="LIVE_SIGNAL":
                     stage="TELEGRAM"
                     decision["telegram"]=send(decision)
                 publish(decision)
@@ -188,7 +188,7 @@ def start():
 @app.get("/health")
 def health():
     cfg=settings()
-    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_demo",higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
+    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_live_alert",alert_mode="LIVE_MARKET",live_alerts_enabled=enabled("ANALYSIS_2027_ENABLED") and enabled("ANALYSIS_2027_TELEGRAM") and enabled("ANALYSIS_2027_MA_CONFIRMED") and bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
 
 @app.get("/")
 @app.get("/signal")

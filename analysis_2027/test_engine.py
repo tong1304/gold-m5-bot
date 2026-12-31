@@ -279,7 +279,8 @@ def test_live_opportunity_shared_pricing_and_forming_bar(monkeypatch):
     future=raw.iloc[-1:].assign(datetime=NOW.floor("5min"),close=9999)
     r=live.analyze_opportunities(pd.concat([raw,future]),NOW,quote=q)
     expected,_=opportunity_price(c,close,q["ask"]-q["bid"],.05,replace(Config(),reward_risk=3.),"strict")
-    assert r["state"]=="PAPER_SIGNAL" and not r["higher_timeframes_used"]
+    assert r["state"]=="LIVE_SIGNAL" and not r["higher_timeframes_used"]
+    assert r["alert_mode"]=="LIVE_MARKET" and r["live_orders_allowed"] is False
     assert not r["live_orders_allowed"] and len(r["signals"])==1
     p=r["signals"][0]
     assert p["entry"]==pytest.approx(expected["fill"])
@@ -306,10 +307,10 @@ def test_live_opportunity_all_profiles_and_conflict(monkeypatch):
         return out,{}
     monkeypatch.setattr(live,"candidates",fake)
     r=live.analyze_opportunities(raw,NOW,quote={"bid":close-.1,"ask":close+.1,"timestamp":NOW})
-    assert r["state"]=="PAPER_SIGNAL" and r["direction_conflict"]
+    assert r["state"]=="LIVE_SIGNAL" and r["direction_conflict"]
     assert {p["strategy"] for p in r["signals"]}==set(live.PROFILES)
     reversal=next(p for p in r["signals"] if p["strategy"]=="reversal")
     assert reversal["pivot_veto_overridden"] and reversal["rr"]==2
     msg=live.format_alert(r)
-    assert "Pivot" in msg and "Net R" in msg and "DEMO" in msg
+    assert "Pivot" in msg and "Net R" in msg and "LIVE SIGNAL" in msg and "ยังไม่ผ่านการยืนยันระยะยาว" in msg
     assert all(s in msg for s in ("Trend Pullback","Reversal","Breakout","Sideway"))

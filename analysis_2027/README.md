@@ -1,4 +1,4 @@
-# GOLD M5 BOT — 2027.8-preview
+# GOLD M5 BOT — 2027.11-preview
 
 This branch preserves the 2026 code but uses a separate runtime entrypoint:
 `gunicorn --workers 1 --threads 4 analysis_2027.app:app`.
@@ -18,14 +18,14 @@ This is not a backtested profitable strategy; test indicator parity and walk-for
 ## Deployment / environment variables
 Render service must be switched explicitly to analysis-2027 and the start command above. Do not run the legacy scheduler concurrently. Existing LSE_API_KEY and TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are environment secrets (legacy aliases supported); never commit credentials.
 - ANALYSIS_2027_ENABLED=false by default; true enables scanner on first HTTP request (health check).
-- ANALYSIS_2027_TELEGRAM=false by default; true enables DEMO notification only.
-- ANALYSIS_2027_MA_CONFIRMED=false by default; only true after indicator settings have been verified and demo test is approved.
+- ANALYSIS_2027_TELEGRAM=false by default; true enables live-market manual-review notifications (2027.11).
+- ANALYSIS_2027_MA_CONFIRMED=false by default; only true after indicator settings have been verified and alert delivery is approved.
 - ANALYSIS_2027_FAST=14, ANALYSIS_2027_SLOW=30, ANALYSIS_2027_MA_METHOD=SMA, ANALYSIS_2027_MACD_SIGNAL=SMA
 - ANALYSIS_2027_POLL_SECONDS=30
 - ANALYSIS_2027_DB=/tmp/gold-analysis-2027.sqlite3; use a mounted persistent disk for dedup across redeploys. SQLite claim prevents repeat attempts per bar in a single instance, but an uncertain Telegram result is not retried and may lose an alert.
 - /health reports effective MA and MACD configuration and Telegram gates, /signal reports latest result with closed-bar H1/M15/M5 indicator values when frames are ready; no route places an order or sends a signal on demand.
 - Use one worker and one replica. A sleeping/free service cannot guarantee continuous alert delivery.
-- No OpenAI API, no news filter, no live order placement in this preview. No actual Telegram send/deployment verified.
+- No OpenAI API, no news filter, no live order placement in this preview. Telegram delivery and deployment must be verified in the running service.
 
 
 ## Historical replay 2027.5
@@ -74,3 +74,7 @@ The /signal response includes signals, per-strategy wait reasons and profiles;
  /health exposes strategy_mode, alert_profiles and telegram_configured (boolean only).
 Existing explicit Telegram and MA confirmation environment gates remain required.
 Legacy replay endpoints unchanged; historical replay itself never sends Telegram.
+
+
+## 2027.11 — LIVE MARKET manual alerts
+User opted in to live-market signal alerts. The existing 2027.10 frozen profiles, evidence warnings, candle/quote checks, pricing, deduplication and environment gates are unchanged. The opportunity runtime returns LIVE_SIGNAL instead of PAPER_SIGNAL, with alert_mode LIVE_MARKET; legacy research engine retains PAPER_SIGNAL. Telegram heading is LIVE SIGNAL, meaning actual LSE market data rather than historical replay, not validated profitability or order execution. Negative-net-R breakout remains observation only. No automatic order placement, no manual position tracking, no strategy promotion. /health exposes live_alerts_enabled for the combined configured gates; it does not prove successful delivery. /signal reports Telegram delivery status when an eligible live signal occurs. No new environment keys required.

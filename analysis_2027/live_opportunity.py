@@ -1,4 +1,4 @@
-"""M5 opportunity alerts for manual demo review; reuse 2027.9 replay rules."""
+"""M5 opportunity alerts for manual live-market review; reuse 2027.9 replay rules."""
 from dataclasses import replace
 import numpy as np
 import pandas as pd
@@ -23,7 +23,7 @@ def analyze_opportunities(raw,now,cfg=Config(),quote=None):
     if not (0<cfg.fast<cfg.slow<=60 and 3<=cfg.pullback_bars<=20):
         raise ValueError("Invalid configuration")
     result={"version":VERSION,"symbol":"GOLD","timeframe":"M5",
-            "strategy_mode":"opportunity_demo","higher_timeframes_used":False,
+            "strategy_mode":"opportunity_live_alert","alert_mode":"LIVE_MARKET","higher_timeframes_used":False,
             "state":"WAIT","live_orders_allowed":False,"profiles":PROFILES,
             "signals":[]}
     def wait(reason,**kw):
@@ -85,7 +85,7 @@ def analyze_opportunities(raw,now,cfg=Config(),quote=None):
         return wait("NO_QUALIFIED_OPPORTUNITY")
     result["signals"].sort(key=lambda p:(p["strategy"]!="trend_pullback",-p["score"],p["strategy"]))
     result["direction_conflict"]=len({p["side"] for p in result["signals"]})>1
-    result["state"]="PAPER_SIGNAL"
+    result["state"]="LIVE_SIGNAL"
     result["reason"]="M5_OPPORTUNITY"
     # Independent opportunities, no knowledge of manual positions.
     return result
@@ -99,7 +99,7 @@ def format_alert(signal):
               "SMALL_SAMPLE_MIXED":"ผลย้อนหลังไม่สม่ำเสมอ",
               "NEGATIVE_NET_R":"ผลย้อนหลัง Net R ติดลบ — สังเกตการณ์เท่านั้น",
               "VERY_SMALL_SAMPLE":"ข้อมูลย้อนหลังน้อยมาก"}
-    lines=[f"GOLD M5 | ANALYSIS 2027 • DEMO",
+    lines=[f"GOLD M5 | ANALYSIS 2027 • LIVE SIGNAL",
            f"แท่งปิด {t:%d/%m/%Y %H:%M} น. | ราคาอ้างอิง {q:%H:%M:%S} น.",
            f"Bid {signal['bid']:.2f} / Ask {signal['ask']:.2f} | Spread {signal['spread']:.2f}"]
     if signal["direction_conflict"]:
@@ -114,6 +114,7 @@ def format_alert(signal):
         if p["pivot_veto_overridden"]:
             lines.append("⚠️ มีแนว Pivot ก่อนถึงเป้าหมาย (advisory)")
     lines.extend(["","กรอบทดสอบถือไม่เกิน 48 แท่ง (4 ชม.)",
-                  "สัญญาณทดลองเท่านั้น • ไม่ส่งคำสั่งซื้อขาย • ไม่ทราบสถานะออเดอร์ของคุณ",
+                  "สัญญาณจากตลาดจริง • กลยุทธ์ยังไม่ผ่านการยืนยันระยะยาว",
+                  "ไม่เปิดออเดอร์อัตโนมัติ • ไม่ทราบสถานะออเดอร์ของคุณ",
                   "ราคา LSE อาจต่างจากโบรกเกอร์ ตรวจราคาและความเสี่ยงก่อนตัดสินใจ"])
     return "\n".join(lines)
