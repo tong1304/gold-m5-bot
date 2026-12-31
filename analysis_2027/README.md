@@ -46,3 +46,31 @@ GET /backtest/pullback tests 100 independent M5 variants: 4 scores (85/90/95/100
 
 ### 2027.9 profit opportunity research
 GET /backtest/opportunity compares 42 independent fixed-exit M5 variants: trend pullback, reversal, breakout and sideway; minimum score 70/80/90; target 2R/3R; strict historical pivot room versus advisory (not for sideway, and explicit range room remains mandatory). Existing entry-risk, spread, gap and trigger checks stay unchanged. Rank only on first-70% net R then expectancy; win rate is diagnostic. Reports payoff, extra pivot-override trades and P&L, and cost-adjusted MFE/MAE observed only on survived full bars (exit-bar path unknown). All results exploratory, reused holdout, small sample and assumed costs; no live signal changes or automatic promotion. Existing replay endpoints remain. Break-even classification uses 1e-9 R tolerance.
+
+
+## 2027.10 — M5 opportunity DEMO alerts
+
+The scanner now uses the same M5 candidates and opportunity pricing as the
+2027.9 opportunity replay, not the legacy H1/M15/M5 agreement filter.
+Frozen exploratory profiles (not optimized dynamically):
+
+| Strategy | Minimum score | Target | Room mode |
+|---|---:|---:|---|
+| trend_pullback | 90 | 3R | strict |
+| reversal | 90 | 2R | pivot_advisory |
+| breakout | 90 | 3R | strict |
+| sideway | 70 | 2R | strict |
+
+All are demo observations. The supplied Dec 31 replay had very small samples,
+mixed reversal performance and negative breakout net R. No strategy is validated
+for actual trading. Alerts explicitly label these limitations. A single message
+per closed bar combines qualifying independent setups and flags direction conflicts.
+No manual-position tracking: unlike replay, alerts can occur on consecutive bars
+while a prior trade might still be open. No automatic position management or execution.
+Live quotes replace replay's synthetic midpoint/spread; same .05 assumed adverse
+entry slippage, target and structural risk rules, quote freshness <=15s and entry
+window <=90s. The tested maximum holding period is 48 bars, advisory only.
+The /signal response includes signals, per-strategy wait reasons and profiles;
+ /health exposes strategy_mode, alert_profiles and telegram_configured (boolean only).
+Existing explicit Telegram and MA confirmation environment gates remain required.
+Legacy replay endpoints unchanged; historical replay itself never sends Telegram.

@@ -13,6 +13,7 @@ from analysis_2027.backtest import run_backtest
 from analysis_2027.backtest_m5 import run_m5_backtest
 from analysis_2027.backtest_pullback import run_pullback
 from analysis_2027.opportunity import run_opportunity
+from analysis_2027.live_opportunity import analyze_opportunities, format_alert, PROFILES
 from mt5_data import LSEMarketData
 
 app=Flask(__name__)
@@ -66,19 +67,9 @@ def send(signal):
     chat=os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID")
     if not token or not chat:
         return "TELEGRAM_NOT_CONFIGURED"
+    message=format_alert(signal)
     if not claim(signal["closed_at"]):
         return "ALREADY_CLAIMED"
-    t=pd.Timestamp(signal["closed_at"]).tz_convert("Asia/Bangkok")
-    q=pd.Timestamp(signal["quote_at"]).tz_convert("Asia/Bangkok")
-    emoji="🟢" if signal["side"]=="BUY" else "🔴"
-    message=(f"{emoji} GOLD M5 • {signal['side']} | 2027 DEMO\n"
-        f"แท่งปิด: {t:%d/%m/%Y %H:%M} น.\n"
-        f"เวลาอ้างอิง Bid/Ask: {q:%H:%M:%S} น.\n"
-        f"Entry: {signal['entry']:.2f}\nSL: {signal['sl']:.2f}\n"
-        f"TP1 (1R): {signal['tp1']:.2f}\nTP2 (2R): {signal['tp2']:.2f}\nTP3 (3R): {signal['tp3']:.2f}\n"
-        f"RSI: {signal['rsi']:.2f} | Spread: {signal['spread']:.2f}\n"
-        "H1/M15/M5 ตรงกัน • โครงสร้าง + Pullback + MACD + OsMA + RSI + AC ผ่าน\n"
-        "สัญญาณทดสอบเท่านั้น ไม่ใช่ผลที่รับประกัน ตรวจราคาโบรกเกอร์และความเสี่ยงก่อนตัดสินใจ")
     try:
         response=requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
             json={"chat_id":chat,"text":message},timeout=10)
@@ -172,7 +163,7 @@ def run():
                 cfg=settings()
                 maybe_backtest(raw.copy(),datetime.now(timezone.utc),cfg)
                 stage="ANALYSIS"
-                decision=analyze(raw,datetime.now(timezone.utc),cfg,quote)
+                decision=analyze_opportunities(raw,datetime.now(timezone.utc),cfg,quote)
                 decision["provider"]="LSE"
                 decision["raw_candle_count"]=len(raw)
                 if decision["state"]=="PAPER_SIGNAL":
@@ -197,7 +188,7 @@ def start():
 @app.get("/health")
 def health():
     cfg=settings()
-    return jsonify(service="gold-m5-bot",version=VERSION,enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
+    return jsonify(service="gold-m5-bot",version=VERSION,strategy_mode="opportunity_demo",higher_timeframes_used=False,alert_profiles=PROFILES,telegram_configured=bool((os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")) and (os.getenv("TELEGRAM_CHAT_ID") or os.getenv("CHAT_ID"))),enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method,indicators=indicator_profile(cfg))
 
 @app.get("/")
 @app.get("/signal")

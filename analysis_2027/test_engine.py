@@ -259,3 +259,57 @@ def test_opportunity_replay_and_breakeven(monkeypatch):
     assert all(v["all"]["trades"]==(5 if v["strategy"]=="breakout" and v["score"]<=85 and v["room_mode"]=="pivot_advisory" else 0) for v in r["variants"])
     m=metrics([{"net_r":-3e-14,"net_usd_per_oz":-2e-13,"exit_reason":"SL"}])
     assert m["breakeven"]==1 and m["losses"]==0 and m["net_r"]==0
+
+
+def test_live_opportunity_shared_pricing_and_forming_bar(monkeypatch):
+    import analysis_2027.live_opportunity as live
+    from dataclasses import replace
+    from analysis_2027.opportunity import opportunity_price
+    raw=candles()
+    close=float(raw.close.iloc[-1])
+    c={"direction":1,"atr":2.,"sl":close-2,"signal_close":close,"barriers":[],
+       "room":None,"strategy":"trend_pullback","side":"BUY","score":90,"checks":{}}
+    def fake(frame,cfg):
+        assert len(frame)==71
+        assert frame.datetime.iloc[-1]==NOW.floor("5min")-pd.Timedelta(minutes=5)
+        assert frame.close.iloc[-1]==close
+        return {"trend_pullback":c},{}
+    monkeypatch.setattr(live,"candidates",fake)
+    q={"bid":close-.1,"ask":close+.1,"timestamp":NOW}
+    future=raw.iloc[-1:].assign(datetime=NOW.floor("5min"),close=9999)
+    r=live.analyze_opportunities(pd.concat([raw,future]),NOW,quote=q)
+    expected,_=opportunity_price(c,close,q["ask"]-q["bid"],.05,replace(Config(),reward_risk=3.),"strict")
+    assert r["state"]=="PAPER_SIGNAL" and not r["higher_timeframes_used"]
+    assert not r["live_orders_allowed"] and len(r["signals"])==1
+    p=r["signals"][0]
+    assert p["entry"]==pytest.approx(expected["fill"])
+    assert p["target_price"]==pytest.approx(expected["tp2"])
+    assert p["rr"]==3 and "1:3" in live.format_alert(r)
+    assert live.analyze_opportunities(raw,NOW,quote={**q,"timestamp":NOW-pd.Timedelta(seconds=30)})["reason"]=="STALE_OR_INVALID_QUOTE"
+    assert live.analyze_opportunities(raw,NOW,quote={**q,"ask":close+1})["wait_reasons"]["trend_pullback"]=="SPREAD_TOO_HIGH"
+    assert live.analyze_opportunities(raw,NOW+pd.Timedelta(minutes=2),quote=q)["reason"]=="AWAITING_NEXT_M5_CLOSE"
+    c["score"]=89
+    assert live.analyze_opportunities(raw,NOW,quote=q)["wait_reasons"]["trend_pullback"]=="SCORE_BELOW_THRESHOLD"
+
+
+def test_live_opportunity_all_profiles_and_conflict(monkeypatch):
+    import analysis_2027.live_opportunity as live
+    raw=candles()
+    close=float(raw.close.iloc[-1])
+    def fake(frame,cfg):
+        out={}
+        for s,profile in live.PROFILES.items():
+            d=-1 if s=="reversal" else 1
+            out[s]={"direction":d,"atr":2.,"sl":close-d*2,"signal_close":close,
+                "barriers":[close-1] if s=="reversal" else [],"room":close+10 if s=="sideway" else None,
+                "strategy":s,"side":"BUY" if d==1 else "SELL","score":profile["threshold"],"checks":{}}
+        return out,{}
+    monkeypatch.setattr(live,"candidates",fake)
+    r=live.analyze_opportunities(raw,NOW,quote={"bid":close-.1,"ask":close+.1,"timestamp":NOW})
+    assert r["state"]=="PAPER_SIGNAL" and r["direction_conflict"]
+    assert {p["strategy"] for p in r["signals"]}==set(live.PROFILES)
+    reversal=next(p for p in r["signals"] if p["strategy"]=="reversal")
+    assert reversal["pivot_veto_overridden"] and reversal["rr"]==2
+    msg=live.format_alert(r)
+    assert "Pivot" in msg and "Net R" in msg and "DEMO" in msg
+    assert all(s in msg for s in ("Trend Pullback","Reversal","Breakout","Sideway"))
