@@ -48,3 +48,12 @@ def test_no_pullback_waits_even_in_trend():
 def test_bad_config():
     with pytest.raises(ValueError,match="configuration"):
         analyze(candles(),NOW,Config(fast=20,slow=10))
+
+
+def test_confirmed_mt5_sma_settings():
+    cfg=Config()
+    assert (cfg.fast,cfg.slow,cfg.ma_method)==(14,30,"SMA")
+    raw=candles()
+    f=indicators(raw,cfg)
+    for name,n in (("fast",14),("slow",30)):
+        np.testing.assert_allclose(f[name].to_numpy(),raw.close.rolling(n).mean().to_numpy(),equal_nan=True)

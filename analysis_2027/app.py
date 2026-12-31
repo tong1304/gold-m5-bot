@@ -21,9 +21,9 @@ def enabled(name):
     return os.getenv(name,"false").lower()=="true"
 
 def settings():
-    return Config(fast=int(os.getenv("ANALYSIS_2027_FAST","10")),
-        slow=int(os.getenv("ANALYSIS_2027_SLOW","20")),
-        ma_method=os.getenv("ANALYSIS_2027_MA_METHOD","EMA").upper(),
+    return Config(fast=int(os.getenv("ANALYSIS_2027_FAST","14")),
+        slow=int(os.getenv("ANALYSIS_2027_SLOW","30")),
+        ma_method=os.getenv("ANALYSIS_2027_MA_METHOD","SMA").upper(),
         signal_method=os.getenv("ANALYSIS_2027_MACD_SIGNAL","SMA").upper())
 
 def publish(value):
@@ -49,7 +49,7 @@ def claim(slot):
 def send(signal):
     if not enabled("ANALYSIS_2027_TELEGRAM"):
         return "DISABLED"
-    # The period/method is provisional; sending requires explicit opt-in.
+    # MA settings confirmed from screenshots; demo delivery still requires explicit opt-in.
     if not enabled("ANALYSIS_2027_MA_CONFIRMED"):
         return "MA_SETTINGS_NOT_CONFIRMED"
     token=os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN")
@@ -121,7 +121,8 @@ def start():
 
 @app.get("/health")
 def health():
-    return jsonify(service="gold-m5-bot",version=VERSION,enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False)
+    cfg=settings()
+    return jsonify(service="gold-m5-bot",version=VERSION,enabled=enabled("ANALYSIS_2027_ENABLED"),live_orders_allowed=False,telegram_enabled=enabled("ANALYSIS_2027_TELEGRAM"),ma_confirmed_gate=enabled("ANALYSIS_2027_MA_CONFIRMED"),ma={"fast":cfg.fast,"slow":cfg.slow,"method":cfg.ma_method,"applied_to":"Close","shift":0},macd_signal_method=cfg.signal_method)
 
 @app.get("/")
 @app.get("/signal")

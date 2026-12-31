@@ -3,14 +3,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-VERSION = "2027.1-preview"
+VERSION = "2027.2-preview"
 
 @dataclass(frozen=True)
 class Config:
-    # Provisional, pending the user's actual MetaTrader settings.
-    fast: int = 10
-    slow: int = 20
-    ma_method: str = "EMA"
+    # User-confirmed MT5 settings: SMA 14/30, Close, shift 0.
+    fast: int = 14
+    slow: int = 30
+    ma_method: str = "SMA"
     signal_method: str = "SMA"
     reward_risk: float = 2.0
     max_spread_atr: float = .15
