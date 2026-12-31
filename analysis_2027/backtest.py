@@ -42,7 +42,8 @@ def exit_bar(trade,bar,spread,slippage,gap=False):
     return None
 
 def metrics(trades):
-    vals=[t["net_r"] for t in trades]
+    # Numerical roundoff is not a meaningful profit or loss.
+    vals=[0.0 if abs(t["net_r"])<=1e-9 else t["net_r"] for t in trades]
     wins=[x for x in vals if x>0]
     losses=[x for x in vals if x<0]
     equity=peak=dd=0.

@@ -12,6 +12,7 @@ from analysis_2027.engine import Config, VERSION, analyze, indicator_profile
 from analysis_2027.backtest import run_backtest
 from analysis_2027.backtest_m5 import run_m5_backtest
 from analysis_2027.backtest_pullback import run_pullback
+from analysis_2027.opportunity import run_opportunity
 from mt5_data import LSEMarketData
 
 app=Flask(__name__)
@@ -21,6 +22,7 @@ status={"state":"NOT_STARTED","version":VERSION}
 backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
 m5_backtest_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
 pullback_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
+opportunity_status={"state":"WAITING_FOR_HISTORY","version":VERSION}
 backtest_running=False
 backtest_next=0.0
 DB=os.getenv("ANALYSIS_2027_DB","/tmp/gold-analysis-2027.sqlite3")
@@ -86,7 +88,7 @@ def send(signal):
         return "FAILED_OR_UNCERTAIN"
 
 def maybe_backtest(raw,now,cfg):
-    global backtest_running,backtest_next,backtest_status,m5_backtest_status,pullback_status
+    global backtest_running,backtest_next,backtest_status,m5_backtest_status,pullback_status,opportunity_status
     with lock:
         if backtest_running or time.monotonic()<backtest_next:
             return
@@ -94,16 +96,18 @@ def maybe_backtest(raw,now,cfg):
         backtest_status={"state":"QUEUED","version":VERSION,"reason":"M5_REPLAY_FIRST"}
         m5_backtest_status={"state":"QUEUED","version":VERSION}
         pullback_status={"state":"QUEUED","version":VERSION}
+        opportunity_status={"state":"QUEUED","version":VERSION}
     def job(fn,which):
-        global backtest_status,m5_backtest_status,pullback_status
+        global backtest_status,m5_backtest_status,pullback_status,opportunity_status
         started_at=datetime.now(timezone.utc).isoformat()
         clock=time.monotonic()
         state={"state":"RUNNING","version":VERSION,"stage":"prepare","processed":0,
                "total":None,"progress_pct":0,"started_at":started_at,"updated_at":started_at}
         def publish_job(value):
-            global backtest_status,m5_backtest_status,pullback_status
+            global backtest_status,m5_backtest_status,pullback_status,opportunity_status
             with lock:
-                if which=="pullback": pullback_status=dict(value)
+                if which=="opportunity": opportunity_status=dict(value)
+                elif which=="pullback": pullback_status=dict(value)
                 elif which=="m5": m5_backtest_status=dict(value)
                 else: backtest_status=dict(value)
         publish_job(state)
@@ -125,10 +129,11 @@ def maybe_backtest(raw,now,cfg):
         global backtest_running,backtest_next
         ok=False
         try:
+            o=job(run_opportunity,"opportunity")
             p=job(run_pullback,"pullback")
             a=job(run_m5_backtest,"m5")
             b=job(run_backtest,"legacy")
-            ok=p and a and b
+            ok=o and p and a and b
         finally:
             with lock:
                 backtest_running=False
@@ -214,9 +219,13 @@ def backtest_m5():
 def backtest_pullback():
     return backtest_response("pullback")
 
+@app.get("/backtest/opportunity")
+def backtest_opportunity():
+    return backtest_response("opportunity")
+
 def backtest_response(m5):
     with lock:
-        result=dict(pullback_status if m5=="pullback" else m5_backtest_status if m5 else backtest_status)
+        result=dict(opportunity_status if m5=="opportunity" else pullback_status if m5=="pullback" else m5_backtest_status if m5 else backtest_status)
     if result.get("state")=="RUNNING" and result.get("updated_at"):
         age=(datetime.now(timezone.utc)-datetime.fromisoformat(result["updated_at"])).total_seconds()
         result["heartbeat_age_seconds"]=round(age,2)

@@ -228,3 +228,34 @@ def test_pullback_100_variants_and_thresholds(monkeypatch):
     assert r["telegram_sent"] is False and r["higher_timeframes_used"] is False
     assert all(v["all"]["trades"]==(0 if v["score"]==100 else 5) for v in r["variants"])
     assert all(sum(s["trades"] for s in v["sessions"].values())==v["all"]["trades"] for v in r["variants"])
+
+
+def test_opportunity_pivot_advisory_keeps_risk_and_range():
+    from analysis_2027.opportunity import opportunity_price
+    c={"direction":1,"atr":2.,"sl":98.,"signal_close":100.,"barriers":[101.],
+       "room":None,"strategy":"breakout","side":"BUY","score":85,"checks":{}}
+    assert opportunity_price(c,100.,.30,.05,Config(),"strict")[1]=="INSUFFICIENT_ROOM_TO_TARGET"
+    p,reason=opportunity_price(c,100.,.30,.05,Config(),"pivot_advisory")
+    assert reason is None and p["pivot_veto_overridden"] is True
+    assert p["sl"]==98. and p["tp2"]-p["fill"]==pytest.approx(2*p["risk"])
+    assert opportunity_price(c,100.,.31,.05,Config(),"pivot_advisory")[1]=="SPREAD_TOO_HIGH"
+    assert opportunity_price({**c,"room":101.},100.,.30,.05,Config(),"pivot_advisory")[0] is None
+
+def test_opportunity_replay_and_breakeven(monkeypatch):
+    import analysis_2027.opportunity as o
+    from analysis_2027.backtest import metrics
+    raw=candles().iloc[:1205].copy()
+    now=raw.datetime.iloc[-1]+pd.Timedelta(minutes=5)
+    def fake(frame,cfg):
+        assert len(frame)==71
+        a=frame.iloc[-1]
+        return {"breakout":{"direction":1,"atr":2.,"sl":float(a.close)-2,
+            "signal_close":float(a.close),"barriers":[float(a.close)+1],
+            "room":None,"strategy":"breakout","side":"BUY","score":85,"checks":{}}},{}
+    monkeypatch.setattr(o,"candidates",fake)
+    r=o.run_opportunity(raw,now,max_hold=1)
+    assert r["variant_count"]==42 and r["processed_steps"]==215
+    assert r["telegram_sent"] is False and r["live_orders_allowed"] is False
+    assert all(v["all"]["trades"]==(5 if v["strategy"]=="breakout" and v["score"]<=85 and v["room_mode"]=="pivot_advisory" else 0) for v in r["variants"])
+    m=metrics([{"net_r":-3e-14,"net_usd_per_oz":-2e-13,"exit_reason":"SL"}])
+    assert m["breakeven"]==1 and m["losses"]==0 and m["net_r"]==0
